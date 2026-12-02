@@ -52,6 +52,12 @@ public class Usuario {
 
     @Column(name = "reset_expiracion")
     private java.time.LocalDateTime resetExpiracion;
+
+    @Column(name = "fecha_aceptacion_legal")
+    private LocalDateTime fechaAceptacionLegal;
+
+    @Column(name = "version_legal", length = 20)
+    private String versionLegal;
  
     public Usuario() {}
  
@@ -98,4 +104,10 @@ public class Usuario {
 
     public java.time.LocalDateTime getResetExpiracion() { return resetExpiracion; }
     public void setResetExpiracion(java.time.LocalDateTime resetExpiracion) { this.resetExpiracion = resetExpiracion; }
+
+    public LocalDateTime getFechaAceptacionLegal() { return fechaAceptacionLegal; }
+    public void setFechaAceptacionLegal(LocalDateTime fechaAceptacionLegal) { this.fechaAceptacionLegal = fechaAceptacionLegal; }
+
+    public String getVersionLegal() { return versionLegal; }
+    public void setVersionLegal(String versionLegal) { this.versionLegal = versionLegal; }
 }

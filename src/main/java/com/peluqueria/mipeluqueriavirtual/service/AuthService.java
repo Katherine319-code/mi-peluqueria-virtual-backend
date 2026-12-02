@@ -21,6 +21,11 @@ import java.util.UUID;
 @Service
 public class AuthService {
 
+    // NUEVO: version de los textos legales que la persona acepta
+    private static final String VERSION_LEGAL = "2026-11";
+    private static final String MSG_LEGAL =
+            "Debes aceptar los terminos y condiciones, la politica de privacidad y las cookies";
+
     @Autowired
     private UsuarioRepository usuarioRepository;
 
@@ -38,8 +43,18 @@ public class AuthService {
 
     private final RestTemplate restTemplate = new RestTemplate();
 
+    // NUEVO: guarda cuando y que version acepto la persona
+    private void registrarAceptacion(Usuario usuario) {
+        usuario.setFechaAceptacionLegal(LocalDateTime.now());
+        usuario.setVersionLegal(VERSION_LEGAL);
+    }
+
     // ── Registro de cliente ───────────────────────────────────────────────────
     public AuthResponse registrar(RegisterRequest req) {
+        // NUEVO: sin aceptacion no se crea la cuenta
+        if (!Boolean.TRUE.equals(req.getAceptaLegal())) {
+            throw new RuntimeException(MSG_LEGAL);
+        }
         if (usuarioRepository.existsByCorreo(req.getCorreo())) {
             throw new RuntimeException("El correo ya está registrado");
         }
@@ -50,6 +65,7 @@ public class AuthService {
         usuario.setPassword(passwordEncoder.encode(req.getPassword()));
         usuario.setTelefono(req.getTelefono());
         usuario.setRol(Rol.CLIENTE);
+        registrarAceptacion(usuario); // NUEVO
         usuarioRepository.save(usuario);
 
         String token = jwtService.generarToken(usuario.getCorreo());
@@ -69,6 +85,12 @@ public class AuthService {
             throw new RuntimeException("Usuario inactivo");
         }
 
+        // NUEVO: cuentas anteriores sin registro de aceptacion la guardan al iniciar sesion
+        if (Boolean.TRUE.equals(req.getAceptaLegal()) && usuario.getFechaAceptacionLegal() == null) {
+            registrarAceptacion(usuario);
+            usuarioRepository.save(usuario);
+        }
+
         String token = jwtService.generarToken(usuario.getCorreo());
         return new AuthResponse(token, usuario.getId(), usuario.getCorreo(),
                 usuario.getNombre(), usuario.getApellido(), usuario.getRol().name());
@@ -76,7 +98,7 @@ public class AuthService {
 
     // ── Login / registro con Google ───────────────────────────────────────────
     @SuppressWarnings("unchecked")
-    public AuthResponse loginConGoogle(String idToken) {
+    public AuthResponse loginConGoogle(String idToken, Boolean aceptaLegal) { // NUEVO: parametro
         // Verifica el token directamente con el endpoint publico de Google
         String url = "https://oauth2.googleapis.com/tokeninfo?id_token=" + idToken;
         Map<String, Object> datos;
@@ -99,7 +121,12 @@ public class AuthService {
         String nombre   = String.valueOf(datos.getOrDefault("given_name", "Usuario"));
         String apellido = String.valueOf(datos.getOrDefault("family_name", ""));
 
-        Usuario usuario = usuarioRepository.findByCorreo(correo).orElseGet(() -> {
+        // NUEVO: si la cuenta no existe, solo se crea con aceptacion
+        Usuario usuario = usuarioRepository.findByCorreo(correo).orElse(null);
+        if (usuario == null) {
+            if (!Boolean.TRUE.equals(aceptaLegal)) {
+                throw new RuntimeException(MSG_LEGAL);
+            }
             Usuario nuevo = new Usuario();
             nuevo.setNombre(nombre);
             nuevo.setApellido(apellido);
@@ -109,8 +136,13 @@ public class AuthService {
             nuevo.setRol(Rol.CLIENTE);
             nuevo.setActivo(true);
             nuevo.setProveedorAuth("GOOGLE");
-            return usuarioRepository.save(nuevo);
-        });
+            registrarAceptacion(nuevo);
+            usuario = usuarioRepository.save(nuevo);
+        } else if (Boolean.TRUE.equals(aceptaLegal) && usuario.getFechaAceptacionLegal() == null) {
+            // cuenta anterior sin registro de aceptacion
+            registrarAceptacion(usuario);
+            usuario = usuarioRepository.save(usuario);
+        }
 
         if (!usuario.getActivo()) {
             throw new RuntimeException("Usuario inactivo");
@@ -155,6 +187,5 @@ public class AuthService {
         usuario.setResetExpiracion(null);
         usuarioRepository.save(usuario);
     }
-
 
 }

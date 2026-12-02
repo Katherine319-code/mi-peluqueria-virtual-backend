@@ -44,7 +44,7 @@ public class AuthController {
     @PostMapping("/google")
     public ResponseEntity<?> loginGoogle(@RequestBody GoogleAuthRequest req) {
         try {
-            AuthResponse res = authService.loginConGoogle(req.getToken());
+            AuthResponse res = authService.loginConGoogle(req.getToken(), req.getAceptaLegal());
             return ResponseEntity.ok(res);
         } catch (RuntimeException e) {
             return ResponseEntity.status(401).body(e.getMessage());

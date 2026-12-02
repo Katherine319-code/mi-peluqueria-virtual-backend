@@ -1,12 +1,13 @@
 package com.peluqueria.mipeluqueriavirtual.dto;
- 
+
 public class RegisterRequest {
     private String nombre;
     private String apellido;
     private String correo;
     private String password;
     private String telefono;
- 
+    private Boolean aceptaLegal;
+
     public String getNombre() { return nombre; }
     public void setNombre(String nombre) { this.nombre = nombre; }
     public String getApellido() { return apellido; }
@@ -17,4 +18,6 @@ public class RegisterRequest {
     public void setPassword(String password) { this.password = password; }
     public String getTelefono() { return telefono; }
     public void setTelefono(String telefono) { this.telefono = telefono; }
+    public Boolean getAceptaLegal() { return aceptaLegal; }
+    public void setAceptaLegal(Boolean aceptaLegal) { this.aceptaLegal = aceptaLegal; }
 }
