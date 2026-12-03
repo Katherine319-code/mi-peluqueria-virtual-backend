@@ -3,7 +3,8 @@ package com.peluqueria.mipeluqueriavirtual.service;
 import com.peluqueria.mipeluqueriavirtual.entity.Cita;
 import java.util.List;
 import java.util.Optional;
-
+import java.time.LocalDate;
+import java.time.LocalTime;
 
 public interface CitaService {
 
@@ -12,6 +13,7 @@ public interface CitaService {
 
     // Listar todas las citas
     List<Cita> findAll();
+    List<LocalTime> horasOcupadas(Long estilistaId, LocalDate fecha);
 
     // Guardar (agendar) una nueva cita
     Cita save(Cita cita);

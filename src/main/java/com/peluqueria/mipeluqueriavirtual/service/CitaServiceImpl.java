@@ -6,8 +6,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Service
 public class CitaServiceImpl implements CitaService {
@@ -27,10 +30,19 @@ public class CitaServiceImpl implements CitaService {
         return citaRepository.findAll();
     }
 
-    // Crear
+    // Horas ocupadas de un estilista en una fecha (sin contar las canceladas)
     @Override
-    public Cita save(Cita cita) {
-        // Validar que el estilista no tenga otra cita a esa fecha y hora
+    public List<LocalTime> horasOcupadas(Long estilistaId, LocalDate fecha) {
+        return citaRepository.findByEstilistaIdAndFecha(estilistaId, fecha)
+                .stream()
+                .filter(c -> c.getEstado() != Cita.EstadoCita.CANCELADA)
+                .map(Cita::getHora)
+                .collect(Collectors.toList());
+    }
+
+    // Crear (synchronized para que dos envíos al mismo tiempo no pasen los dos)
+    @Override
+    public synchronized Cita save(Cita cita) {
         if (citaRepository.existsByEstilistaIdAndFechaAndHoraAndEstadoNot(
                 cita.getEstilista().getId(),
                 cita.getFecha(),
@@ -52,13 +64,11 @@ public class CitaServiceImpl implements CitaService {
 
     // Actualizar
     @Override
-    public Cita actualizar(int id, Cita citaNueva) {
+    public synchronized Cita actualizar(int id, Cita citaNueva) {
         Cita citaEnBD = citaRepository.findById((long) id)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "La cita no existe"));
 
-        // Si no se está cancelando, validar que el nuevo horario esté libre
-        // (ignorando la propia cita para que no choque consigo misma)
         if (citaNueva.getEstado() != Cita.EstadoCita.CANCELADA
                 && citaRepository.existsByEstilistaIdAndFechaAndHoraAndEstadoNotAndIdNot(
                         citaNueva.getEstilista().getId(),
