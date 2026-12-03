@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,7 +22,7 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/citas")
 public class CitaController {
 
-    // Candado para que dos peticiones al mismo tiempo no pasen la validación las dos
+    // Candado para que dos peticiones al mismo tiempo no pasen la validacion las dos
     private static final Object LOCK = new Object();
 
     @Autowired private CitaRepository citaRepository;
@@ -30,6 +31,26 @@ public class CitaController {
     @Autowired private ServicioRepository servicioRepository;
     @Autowired private PagoRepository pagoRepository;
     @Autowired private EmailService emailService;
+
+    // Duracion en minutos de un servicio (60 por defecto si no tiene)
+    private int duracionDe(Servicio servicio) {
+        Integer d = servicio.getDuracionMinutos();
+        return (d != null && d > 0) ? d : 60;
+    }
+
+    // true si el rango [inicio, inicio + duracion) choca con otra cita activa del estilista
+    private boolean hayChoque(Long estilistaId, LocalDate fecha, LocalTime inicio, int duracion) {
+        LocalTime fin = inicio.plusMinutes(duracion);
+        for (Cita c : citaRepository.findByEstilistaIdAndFecha(estilistaId, fecha)) {
+            if (c.getEstado() == Cita.EstadoCita.CANCELADA) continue;
+            LocalTime cInicio = c.getHora();
+            LocalTime cFin = cInicio.plusMinutes(duracionDe(c.getServicio()));
+            if (inicio.isBefore(cFin) && fin.isAfter(cInicio)) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     @GetMapping
     public List<Map<String, Object>> listar() {
@@ -71,11 +92,10 @@ public class CitaController {
                 cita.setTotal(Double.parseDouble(body.get("total").toString()));
 
             synchronized (LOCK) {
-                // Validar que el estilista no tenga otra cita a esa fecha y hora
-                if (citaRepository.existsByEstilistaIdAndFechaAndHoraAndEstadoNot(
-                        estilistaId, fecha, hora, Cita.EstadoCita.CANCELADA)) {
+                // El estilista no puede tener otra cita que se cruce con esta
+                if (hayChoque(estilistaId, fecha, hora, duracionDe(servicio))) {
                     return ResponseEntity.status(HttpStatus.CONFLICT)
-                            .body("Ese estilista ya tiene una cita a esa hora");
+                            .body("Ese estilista ya tiene una cita en ese horario");
                 }
 
                 guardada = citaRepository.save(cita);
@@ -93,25 +113,32 @@ public class CitaController {
             return ResponseEntity.badRequest().body("Error al crear cita: " + e.getMessage());
         }
 
-        // El correo va fuera del candado y de la validación, para que no frene la reserva
+        // El correo va fuera del candado para que no frene la reserva
         try {
             emailService.enviarConfirmacionCita(guardada);
         } catch (Exception e) {
-            System.out.println("No se pudo enviar el correo de confirmación: " + e.getMessage());
+            System.out.println("No se pudo enviar el correo de confirmacion: " + e.getMessage());
         }
 
         return ResponseEntity.ok(toResponse(guardada));
     }
 
-    // Horas ocupadas de un estilista en una fecha (las canceladas NO cuentan)
+    // Rangos ocupados de un estilista en una fecha (las canceladas NO cuentan)
     @GetMapping("/ocupadas")
-    public List<String> horasOcupadas(
+    public List<Map<String, String>> horasOcupadas(
             @RequestParam Long estilistaId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha) {
-        return citaRepository.findByEstilistaIdAndFecha(estilistaId, fecha).stream()
-                .filter(c -> c.getEstado() != Cita.EstadoCita.CANCELADA)
-                .map(c -> c.getHora().toString().substring(0, 5))
-                .collect(Collectors.toList());
+        List<Map<String, String>> bloques = new ArrayList<>();
+        for (Cita c : citaRepository.findByEstilistaIdAndFecha(estilistaId, fecha)) {
+            if (c.getEstado() == Cita.EstadoCita.CANCELADA) continue;
+            LocalTime inicio = c.getHora();
+            LocalTime fin = inicio.plusMinutes(duracionDe(c.getServicio()));
+            Map<String, String> bloque = new HashMap<>();
+            bloque.put("inicio", inicio.toString().substring(0, 5));
+            bloque.put("fin", fin.toString().substring(0, 5));
+            bloques.add(bloque);
+        }
+        return bloques;
     }
 
     @GetMapping("/cliente/{clienteId}")
