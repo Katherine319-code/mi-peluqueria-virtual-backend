@@ -10,7 +10,9 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,6 +27,13 @@ public class CitaController {
     // Candado para que dos peticiones al mismo tiempo no pasen la validacion las dos
     private static final Object LOCK = new Object();
 
+    // Horas minimas de anticipacion para poder modificar una cita.
+    // Debe ser el mismo valor que HORAS_MINIMAS_PARA_MODIFICAR en CitasScreen.tsx
+    private static final int MIN_HORAS_ANTICIPACION = 3;
+
+    // El servidor (Render) puede estar en otra zona horaria, por eso se fija la de Colombia
+    private static final ZoneId ZONA_COLOMBIA = ZoneId.of("America/Bogota");
+
     @Autowired private CitaRepository citaRepository;
     @Autowired private UsuarioRepository usuarioRepository;
     @Autowired private EstilistaRepository estilistaRepository;
@@ -38,11 +47,14 @@ public class CitaController {
         return (d != null && d > 0) ? d : 60;
     }
 
-    // true si el rango [inicio, inicio + duracion) choca con otra cita activa del estilista
-    private boolean hayChoque(Long estilistaId, LocalDate fecha, LocalTime inicio, int duracion) {
+    // true si el rango [inicio, inicio + duracion) choca con otra cita activa del estilista.
+    // Si excluirCitaId no es null, esa cita se ignora (sirve al modificar una cita:
+    // no debe chocar contra si misma).
+    private boolean hayChoque(Long estilistaId, LocalDate fecha, LocalTime inicio, int duracion, Long excluirCitaId) {
         LocalTime fin = inicio.plusMinutes(duracion);
         for (Cita c : citaRepository.findByEstilistaIdAndFecha(estilistaId, fecha)) {
             if (c.getEstado() == Cita.EstadoCita.CANCELADA) continue;
+            if (excluirCitaId != null && excluirCitaId.equals(c.getId())) continue;
             LocalTime cInicio = c.getHora();
             LocalTime cFin = cInicio.plusMinutes(duracionDe(c.getServicio()));
             if (inicio.isBefore(cFin) && fin.isAfter(cInicio)) {
@@ -93,7 +105,7 @@ public class CitaController {
 
             synchronized (LOCK) {
                 // El estilista no puede tener otra cita que se cruce con esta
-                if (hayChoque(estilistaId, fecha, hora, duracionDe(servicio))) {
+                if (hayChoque(estilistaId, fecha, hora, duracionDe(servicio), null)) {
                     return ResponseEntity.status(HttpStatus.CONFLICT)
                             .body("Ese estilista ya tiene una cita en ese horario");
                 }
@@ -121,6 +133,63 @@ public class CitaController {
         }
 
         return ResponseEntity.ok(toResponse(guardada));
+    }
+
+    // PUT /api/citas/{id}
+    // Modifica estilista, fecha y hora de una cita existente (el servicio y el pago no cambian).
+    // Body: { "estilistaId": 1, "fecha": "2026-12-10", "hora": "14:30" }
+    @PutMapping("/{id}")
+    public ResponseEntity<?> modificar(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        try {
+            Cita cita = citaRepository.findById(id).orElse(null);
+            if (cita == null) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).body("Cita no encontrada");
+            }
+
+            if (cita.getEstado() == Cita.EstadoCita.CANCELADA
+                    || cita.getEstado() == Cita.EstadoCita.FINALIZADA) {
+                return ResponseEntity.badRequest().body("Esta cita ya no se puede modificar");
+            }
+
+            LocalDateTime ahora = LocalDateTime.now(ZONA_COLOMBIA);
+
+            // Regla de anticipacion: se mide contra la fecha y hora ACTUALES de la cita
+            LocalDateTime citaActual = LocalDateTime.of(cita.getFecha(), cita.getHora());
+            if (ahora.plusHours(MIN_HORAS_ANTICIPACION).isAfter(citaActual)) {
+                return ResponseEntity.badRequest().body(
+                        "Solo puedes modificar tu cita hasta " + MIN_HORAS_ANTICIPACION + " horas antes");
+            }
+
+            Long estilistaId = Long.parseLong(body.get("estilistaId").toString());
+            LocalDate fecha  = LocalDate.parse(body.get("fecha").toString());
+            LocalTime hora   = LocalTime.parse(body.get("hora").toString());
+
+            // La nueva fecha y hora no pueden estar en el pasado
+            if (!LocalDateTime.of(fecha, hora).isAfter(ahora)) {
+                return ResponseEntity.badRequest().body("La nueva fecha y hora ya pasaron");
+            }
+
+            Estilista estilista = estilistaRepository.findById(estilistaId)
+                    .orElseThrow(() -> new RuntimeException("Estilista no encontrada"));
+
+            Cita guardada;
+            synchronized (LOCK) {
+                // Se ignora la propia cita para que no choque contra si misma
+                if (hayChoque(estilistaId, fecha, hora, duracionDe(cita.getServicio()), id)) {
+                    return ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body("Ese estilista ya tiene una cita en ese horario");
+                }
+
+                cita.setEstilista(estilista);
+                cita.setFecha(fecha);
+                cita.setHora(hora);
+                guardada = citaRepository.save(cita);
+            }
+
+            return ResponseEntity.ok(toResponse(guardada));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body("Error al modificar cita: " + e.getMessage());
+        }
     }
 
     // Rangos ocupados de un estilista en una fecha (las canceladas NO cuentan)
