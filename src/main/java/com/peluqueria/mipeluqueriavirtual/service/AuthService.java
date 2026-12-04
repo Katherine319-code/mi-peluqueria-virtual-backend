@@ -17,6 +17,7 @@ import com.peluqueria.mipeluqueriavirtual.service.EmailService;
 
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Service
 public class AuthService {
@@ -25,6 +26,15 @@ public class AuthService {
     private static final String VERSION_LEGAL = "2026-11";
     private static final String MSG_LEGAL =
             "Debes aceptar los terminos y condiciones, la politica de privacidad y las cookies";
+
+    // Validaciones del registro (deben ser iguales a las del frontend, AuthScreen.tsx)
+    // Nombres y apellidos: solo letras (con tildes y ñ), y espacio, apostrofe o guion entre palabras
+    private static final Pattern PATRON_NOMBRE =
+            Pattern.compile("^\\p{L}+(?:[ '\\-]\\p{L}+)*$");
+    private static final Pattern PATRON_CORREO =
+            Pattern.compile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$");
+    // Celular colombiano: 10 digitos y empieza por 3
+    private static final Pattern PATRON_CELULAR = Pattern.compile("^3\\d{9}$");
 
     @Autowired
     private UsuarioRepository usuarioRepository;
@@ -49,21 +59,61 @@ public class AuthService {
         usuario.setVersionLegal(VERSION_LEGAL);
     }
 
+    // Regla de contraseña: entre 8 y 72 caracteres (BCrypt solo usa los primeros 72),
+    // con al menos una letra y un numero. Se usa al registrarse y al restablecerla,
+    // NO al iniciar sesion (para no bloquear a quien ya tenia una contraseña anterior).
+    private void validarPassword(String password) {
+        if (password == null || password.length() < 8) {
+            throw new RuntimeException("La contraseña debe tener al menos 8 caracteres");
+        }
+        if (password.length() > 72) {
+            throw new RuntimeException("La contraseña no puede tener más de 72 caracteres");
+        }
+        boolean tieneLetra = password.chars().anyMatch(Character::isLetter);
+        boolean tieneNumero = password.chars().anyMatch(Character::isDigit);
+        if (!tieneLetra || !tieneNumero) {
+            throw new RuntimeException("La contraseña debe tener al menos una letra y un número");
+        }
+    }
+
     // ── Registro de cliente ───────────────────────────────────────────────────
     public AuthResponse registrar(RegisterRequest req) {
         // NUEVO: sin aceptacion no se crea la cuenta
         if (!Boolean.TRUE.equals(req.getAceptaLegal())) {
             throw new RuntimeException(MSG_LEGAL);
         }
-        if (usuarioRepository.existsByCorreo(req.getCorreo())) {
+
+        String nombre   = req.getNombre()   == null ? "" : req.getNombre().trim();
+        String apellido = req.getApellido() == null ? "" : req.getApellido().trim();
+        String correo   = req.getCorreo()   == null ? "" : req.getCorreo().trim();
+        String telefono = req.getTelefono() == null ? "" : req.getTelefono().trim();
+
+        if (nombre.isEmpty() || apellido.isEmpty() || correo.isEmpty() || telefono.isEmpty()) {
+            throw new RuntimeException("Completa todos los campos");
+        }
+        if (!PATRON_NOMBRE.matcher(nombre).matches() || nombre.length() > 40) {
+            throw new RuntimeException("Los nombres solo pueden tener letras");
+        }
+        if (!PATRON_NOMBRE.matcher(apellido).matches() || apellido.length() > 40) {
+            throw new RuntimeException("Los apellidos solo pueden tener letras");
+        }
+        if (!PATRON_CELULAR.matcher(telefono).matches()) {
+            throw new RuntimeException("El celular debe tener 10 dígitos y empezar por 3");
+        }
+        if (!PATRON_CORREO.matcher(correo).matches() || correo.length() > 100) {
+            throw new RuntimeException("Ingresa un correo válido");
+        }
+        validarPassword(req.getPassword());
+
+        if (usuarioRepository.existsByCorreo(correo)) {
             throw new RuntimeException("El correo ya está registrado");
         }
         Usuario usuario = new Usuario();
-        usuario.setNombre(req.getNombre());
-        usuario.setApellido(req.getApellido());
-        usuario.setCorreo(req.getCorreo());
+        usuario.setNombre(nombre);
+        usuario.setApellido(apellido);
+        usuario.setCorreo(correo);
         usuario.setPassword(passwordEncoder.encode(req.getPassword()));
-        usuario.setTelefono(req.getTelefono());
+        usuario.setTelefono(telefono);
         usuario.setRol(Rol.CLIENTE);
         registrarAceptacion(usuario); // NUEVO
         usuarioRepository.save(usuario);
@@ -181,6 +231,8 @@ public class AuthService {
         if (usuario.getResetExpiracion() == null || usuario.getResetExpiracion().isBefore(LocalDateTime.now())) {
             throw new RuntimeException("El codigo ha expirado, solicita uno nuevo");
         }
+
+        validarPassword(nuevaPassword);
 
         usuario.setPassword(passwordEncoder.encode(nuevaPassword));
         usuario.setResetCodigo(null);
